@@ -142,7 +142,7 @@
     emit(); return '';
   }
   function demo() { S.conn = { demo: true }; S.base = sampleData(); S.queue = []; S.failed = []; put('conn', S.conn); put('base', S.base); put('queue', []); emit(); }
-  function disconnect() { ['conn', 'base', 'queue', 'failed', 'last', 'active', 'pin', 'dismiss'].forEach(k => put(k, null)); load(); S.status = 'idle'; S.error = ''; emit(); }
+  function disconnect() { ['conn', 'base', 'queue', 'failed', 'last', 'active', 'drafts', 'pin', 'dismiss'].forEach(k => put(k, null)); load(); S.status = 'idle'; S.error = ''; emit(); }
   function retryFailed(id) {
     const f = S.failed.find(o => o.id === id); if (!f) return;
     const { error, sent, ...op } = f; op.id = uid(); S.queue.push(op); dropFailed(id); commit();

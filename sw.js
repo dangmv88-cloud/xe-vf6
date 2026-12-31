@@ -1,5 +1,5 @@
 /* Lưu giao diện để mở được khi mất mạng. Đổi số phiên bản mỗi lần cập nhật app. */
-const CACHE = 'vf6-v1';
+const CACHE = 'vf6-v2';
 const FILES = ['./', 'index.html', 'styles.css', 'calc.js', 'sample.js', 'store.js', 'charts.js', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-180.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));

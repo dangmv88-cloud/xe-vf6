@@ -223,6 +223,14 @@
     const a = get('active', null); if (!a) return '';
     return `<div class="active"><i></i><p><b>Đang chạy · ${esc(a.src)}</b><span>Từ ${hm(a.s)} · <span id="clock"></span></span></p><button class="btn pri" data-act="finish">${ic('stop')}Kết thúc</button></div>`;
   }
+  // Chuyến đã kết thúc nhưng chưa kịp nhập: chỉ nằm trên máy này, chưa vào Google Sheet
+  const drafts = () => get('drafts', []);
+  const dropDraft = id => { const l = drafts().filter(x => x.id !== id); put('drafts', l.length ? l : null); };
+  const lostTxt = () => (S.queue.length ? ` <b>${S.queue.length} thay đổi chưa đồng bộ sẽ mất.</b>` : '') + (drafts().length ? ` <b>${drafts().length} chuyến nháp chưa nhập xong sẽ mất.</b>` : '');
+  function draftBar() {
+    const l = drafts(); if (!l.length || !['home', 'trips'].includes(ui.page)) return '';
+    return `<section class="card drafts"><h3>Chờ nhập thông tin (${l.length})</h3><p class="note">Chưa ghi vào Google Sheet và chưa tính vào doanh thu.</p>${l.map(x => `<button class="item" data-act="open-draft" data-v="${x.id}"><i class="dot c${S.view.settings.sources.indexOf(x.src) + 1}"></i><span class="main"><b>${esc(x.src || 'Thiếu nguồn khách')}</b><small>${x.d == null ? 'Thiếu ngày' : dmy(x.d)} · ${hm(x.s) || '--:--'} – ${hm(x.e) || '--:--'}</small></span><span class="go">Nhập tiếp</span></button>`).join('')}</section>`;
+  }
   function tick() {
     const a = get('active', null), el = $('#clock'); if (!a || !el) return;
     const m = Math.max(0, (today() - a.d) * 1440 + nowMin() - a.s); el.textContent = m >= 60 ? `${Math.floor(m / 60)} giờ ${m % 60} phút` : `${m} phút`;
@@ -236,7 +244,7 @@
     charts = [];
     const main = { home, trips, stats, costs, set: settings }[ui.page]();
     app.innerHTML = `<div class="shell"><aside class="side"><div class="brand"><img src="icons/icon-192.png" alt="" width="36" height="36"><div><b>XE VF6</b><small>Chạy xe dịch vụ</small></div></div><nav aria-label="Menu chính">${PAGES.map(p => `<button data-act="go" data-v="${p[0]}" class="${ui.page === p[0] ? 'on' : ''}" ${ui.page === p[0] ? 'aria-current="page"' : ''}>${ic(p[2])}${p[1]}</button>`).join('')}</nav>${syncBtn()}</aside>
-      <main>${activeBar()}<div class="only-m mbar">${syncBtn()}</div>${main}</main>
+      <main>${activeBar()}<div class="only-m mbar">${syncBtn()}</div>${draftBar()}${main}</main>
       <nav class="tabs" aria-label="Menu chính">${PAGES.slice(0, 2).map(tabBtn).join('')}<button class="fab" data-act="add" aria-label="Nhập nhanh">${ic('plus')}</button>${PAGES.slice(2, 4).map(tabBtn).join('')}</nav></div>`;
     render.page = ui.page;
     charts.forEach(([id, o]) => Charts.draw($('#' + id), o));
@@ -285,7 +293,7 @@
     else if (!document.hidden) tick();
   });
   let draft = null; // form đang nhập dở khi app tự khóa, mở lại sau khi nhập đúng PIN
-  function reopen() { if (!draft) return; const d = draft; draft = null; if (d.kind === 'trip') tripForm(d.item, d.v, d.fromActive); else costForm(d.item, d.v); }
+  function reopen() { if (!draft) return; const d = draft; draft = null; if (d.kind === 'trip') tripForm(d.item, d.v, d.fromActive, d.did); else costForm(d.item, d.v); }
   function lockNow() { locked = true; typed = pinMsg = ''; if (sheet.open) { const f = $('form', sheet); draft = f && editing ? { ...editing, v: f.dataset.form === 'trip' ? readTrip(f) : readCost(f) } : null; sheet.close(); } $('#print').innerHTML = ''; render(); }
   let idle = Date.now(); ['pointerdown', 'keydown'].forEach(e => addEventListener(e, () => { idle = Date.now(); }, { passive: true }));
   setInterval(() => { tick(); if (!locked && get('pin', null) && !document.hidden && Date.now() - idle > 120000 && !sheet.open) lockNow(); }, 15000);
@@ -295,17 +303,17 @@
   function ask(title, text, yes, fn) { open_(`<h2>${title}</h2><p>${text}</p><div class="btns end"><button class="btn" data-act="close">Hủy</button><button class="btn danger" data-act="yes">${yes}</button></div>`, 'small'); ask.fn = fn; }
   const chips = (name, list, v) => `<div class="pick">${list.map(s => `<label><input type="radio" name="${name}" value="${esc(s)}" ${s === v ? 'checked' : ''} required><span>${esc(s)}</span></label>`).join('')}</div>`;
   let editing = null;
-  function tripForm(item, pre, fromActive) {
-    editing = { kind: 'trip', item, fromActive };
+  function tripForm(item, pre, fromActive, did) {
+    editing = { kind: 'trip', item, fromActive, did };
     const t = { d: today(), s: null, e: null, src: get('lastSrc', ''), reg: false, ...item, ...pre };
-    open_(`<form data-form="trip"><h2>${item ? 'Sửa chuyến' : fromActive ? 'Kết thúc chuyến' : 'Nhập chuyến'}</h2>
+    open_(`<form data-form="trip"><h2>${item ? 'Sửa chuyến' : fromActive ? 'Kết thúc chuyến' : did ? 'Nhập tiếp chuyến nháp' : 'Nhập chuyến'}</h2>
       <div class="f"><span>Nguồn khách</span>${chips('src', S.view.settings.sources, t.src)}</div>
       <div class="g3"><label class="f wide"><span>Ngày</span><input type="date" name="d" value="${iso(t.d)}" min="2020-01-02" required></label><label class="f"><span>Giờ đón</span><input type="time" name="s" value="${hm(t.s)}"></label><label class="f"><span>Giờ trả</span><input type="time" name="e" value="${hm(t.e)}"></label></div>
       ${mInput('inc', 'Thu nhập (sau chiết khấu)', t.inc, 'class="big" required')}
       <div class="g2"><label class="f"><span>Số km</span><div class="unit"><input name="km" inputmode="decimal" autocomplete="off" value="${t.km == null ? '' : String(t.km).replace('.', ',')}"><u>km</u></div></label>${mInput('toll', 'Phí cầu đường, gửi xe', t.toll)}${mInput('tip', 'Tiền tip', t.tip)}${mInput('bonus', 'Thưởng app', t.bonus)}</div>
       <label class="switch"><input type="checkbox" name="reg" ${t.reg ? 'checked' : ''}><i></i><span>Khách quen<small>Khách đi từ lần thứ 2 trở lên</small></span></label>
       <label class="f"><span>Ghi chú</span><input name="note" maxlength="500" autocomplete="off" value="${esc(t.note || '')}"></label>
-      <p class="err" role="alert"></p><div class="foot"><div class="live" aria-live="polite"></div><div class="btns">${item ? '<button type="button" class="btn danger" data-act="del">Xóa</button>' : fromActive ? '<button type="button" class="btn danger" data-act="cancel-active">Hủy chuyến</button>' : ''}<button class="btn pri">Lưu chuyến</button></div></div></form>`);
+      <p class="err" role="alert"></p><div class="foot"><div class="live" aria-live="polite"></div><div class="btns">${item ? '<button type="button" class="btn danger" data-act="del">Xóa</button>' : fromActive ? '<button type="button" class="btn danger" data-act="cancel-active">Hủy chuyến</button>' : did ? '<button type="button" class="btn danger" data-act="del-draft">Xóa nháp</button>' : ''}${fromActive || did ? '<button type="button" class="btn" data-act="save-draft">Lưu nháp</button>' : ''}<button class="btn pri">Lưu chuyến</button></div></div></form>`);
     live();
   }
   function readTrip(f) {
@@ -334,7 +342,7 @@
   }
   const startSheet = () => { if (get('active', null)) return finish(); open_(`<h2>Bắt đầu chuyến</h2><p>Chọn nguồn khách, app sẽ ghi giờ đón ngay.</p><div class="bigpick">${S.view.settings.sources.map((s, i) => `<button data-act="begin" data-v="${esc(s)}"><i class="dot c${i + 1}"></i>${esc(s)}</button>`).join('')}</div>`, 'small'); };
   const finish = () => { const a = get('active', null); if (a) tripForm(null, { ...a, e: nowMin() }, true); };
-  const quick = () => open_(`<h2>Nhập nhanh</h2><div class="bigpick one">${get('active', null) ? `<button data-act="finish">${ic('stop')}Kết thúc chuyến đang chạy</button>` : `<button data-act="start">${ic('play')}Bắt đầu chuyến</button>`}<button data-act="new-trip">${ic('car')}Nhập chuyến đã chạy</button><button data-act="new-cost">${ic('cost')}Ghi chi phí</button></div>`, 'small');
+  const quick = () => open_(`<h2>Nhập nhanh</h2><div class="bigpick one">${get('active', null) ? `<button data-act="finish">${ic('stop')}Kết thúc chuyến đang chạy</button>` : `<button data-act="start">${ic('play')}Bắt đầu chuyến</button>`}${drafts().length ? `<button data-act="open-drafts">${ic('bell')}Nhập tiếp chuyến nháp (${drafts().length})</button>` : ''}<button data-act="new-trip">${ic('car')}Nhập chuyến đã chạy</button><button data-act="new-cost">${ic('cost')}Ghi chi phí</button></div>`, 'small');
 
   /* ---------- Báo cáo PDF ---------- */
   function pdf() {
@@ -366,14 +374,24 @@
     add: quick, start: startSheet, finish, 'new-trip': () => tripForm(), 'new-cost': () => costForm(),
     begin: v => { put('active', { d: today(), s: nowMin(), src: v }); put('lastSrc', v); sheet.close(); toast('Đã bắt đầu lúc ' + hm(nowMin())); render(); },
     'cancel-active': () => ask('Hủy chuyến đang chạy?', 'Giờ đón đã ghi sẽ bị bỏ, không lưu vào Google Sheet.', 'Hủy chuyến', () => { put('active', null); render(); }),
+    'save-draft': () => {
+      const f = $('form[data-form=trip]', sheet), t = readTrip(f), { fromActive, did } = editing;
+      if (Number.isNaN(t.km)) { $('.err', f).textContent = 'Số km chưa đúng, ví dụ 12,5.'; return; }
+      const l = drafts(), i = l.findIndex(x => x.id === did);
+      if (i >= 0) l[i] = { ...t, id: did }; else l.push({ ...t, id: 'n' + Date.now().toString(36) });
+      put('drafts', l); if (fromActive) put('active', null); sheet.close(); render(); toast('Đã lưu nháp, nhập thông tin sau');
+    },
+    'open-draft': v => { const x = drafts().find(o => o.id === v); if (x) { const { id, ...t } = x; tripForm(null, t, false, id); } },
+    'open-drafts': () => { const l = drafts(); if (l.length === 1) return ACT['open-draft'](l[0].id); sheet.close(); ui.page = 'home'; render(); scrollTo(0, 0); },
+    'del-draft': () => { const { did } = editing, x = drafts().find(o => o.id === did); ask('Xóa chuyến nháp này?', `${x && x.d ? dmy(x.d) : ''} · ${esc(x ? x.src : '')} · ${x ? hm(x.s) : ''}. Chuyến này chưa ghi vào Google Sheet nên không khôi phục được.`, 'Xóa nháp', () => { dropDraft(did); render(); toast('Đã xóa nháp'); }); },
     'edit-trip': v => { const x = find('trips', v); if (x) tripForm(x); }, 'edit-cost': v => { const x = find('costs', v); if (x) costForm(x); },
     del: () => { const e = editing; ask(e.kind === 'trip' ? 'Xóa chuyến này?' : 'Xóa khoản chi này?', `${e.item.d ? dmy(e.item.d) : ''} · ${esc(e.item.src || e.item.type || '')} · ${money(e.kind === 'trip' ? Calc.revenue(e.item) : e.item.amt)}. Dòng tương ứng trong Google Sheet cũng bị xóa.`, 'Xóa', () => { Store.remove(e.kind, e.item); toast('Đã xóa'); }); },
     close: () => sheet.close(), yes: () => { const f = ask.fn; sheet.close(); f(); },
     theme: v => { put('theme', v); applyTheme(); render(); }, pdf,
     pin: pinKey, 'pin-new': pinNew, 'pin-set': () => { first = typed = pinMsg = ''; pinSheet(); }, 'pin-off': () => ask('Tắt mã PIN?', 'Ai cầm máy này cũng sẽ mở được app và xem doanh thu.', 'Tắt mã PIN', () => { put('pin', null); render(); }),
-    'pin-forgot': () => ask('Quên mã PIN?', `App sẽ ngắt kết nối và xóa dữ liệu trên máy này. Dữ liệu trong Google Sheet vẫn còn, bạn dán lại mã kết nối để dùng tiếp.${S.queue.length ? ` <b>${S.queue.length} thay đổi chưa đồng bộ sẽ mất.</b>` : ''}`, 'Xóa và đặt lại', () => { put('pinWait', null); Store.disconnect(); locked = false; render(); }),
+    'pin-forgot': () => ask('Quên mã PIN?', `App sẽ ngắt kết nối và xóa dữ liệu trên máy này. Dữ liệu trong Google Sheet vẫn còn, bạn dán lại mã kết nối để dùng tiếp.${lostTxt()}`, 'Xóa và đặt lại', () => { put('pinWait', null); Store.disconnect(); locked = false; render(); }),
     demo: () => { Store.demo(); ui.y = 2027; ui.m = 1; render(); }, out: () => { Store.disconnect(); render(); },
-    disconnect: () => ask('Ngắt kết nối máy này?', `Dữ liệu trên máy này sẽ bị xóa, dữ liệu trong Google Sheet vẫn còn.${S.queue.length ? ` <b>${S.queue.length} thay đổi chưa đồng bộ sẽ mất.</b>` : ''}`, 'Ngắt kết nối', () => { Store.disconnect(); render(); }),
+    disconnect: () => ask('Ngắt kết nối máy này?', `Dữ liệu trên máy này sẽ bị xóa, dữ liệu trong Google Sheet vẫn còn.${lostTxt()}`, 'Ngắt kết nối', () => { Store.disconnect(); render(); }),
     code: () => open_(`<h2>Thêm thiết bị khác</h2><p>Mở app trên thiết bị kia rồi dán mã này. Ai có mã đều xem và sửa được dữ liệu, nên chỉ chuyển cho chính bạn.</p><textarea readonly rows="5" id="code">${esc(Store.makeCode())}</textarea><div class="btns end"><button class="btn pri" data-act="copy">Sao chép mã</button></div>`, 'small'),
     copy: async () => { const t = $('#code'); t.select(); try { await navigator.clipboard.writeText(t.value); toast('Đã sao chép'); } catch (e) { toast('Chọn toàn bộ mã rồi sao chép bằng tay'); } }
   };
@@ -394,7 +412,7 @@
       const t = readTrip(f);
       if (Number.isNaN(t.km)) { err.textContent = 'Số km chưa đúng, ví dụ 12,5.'; return; }
       if (t.d > today() + 1 && !f.dataset.ok) { f.dataset.ok = 1; err.textContent = 'Ngày này ở tương lai. Bấm Lưu chuyến lần nữa nếu đúng.'; return; }
-      const { item, fromActive } = editing; Store.save('trip', item, t); if (fromActive) put('active', null); put('lastSrc', t.src); sheet.close(); render(); toast('Đã lưu chuyến ' + money(Calc.revenue(t)));
+      const { item, fromActive, did } = editing; Store.save('trip', item, t); if (fromActive) put('active', null); if (did) dropDraft(did); put('lastSrc', t.src); sheet.close(); render(); toast('Đã lưu chuyến ' + money(Calc.revenue(t)));
     } else if (k === 'cost') {
       const c = readCost(f); if (!c.amt) { err.textContent = 'Nhập số tiền lớn hơn 0.'; return; }
       const { item } = editing; Store.save('cost', item, c); sheet.close(); render(); toast('Đã lưu chi phí ' + money(c.amt));
